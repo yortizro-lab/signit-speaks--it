@@ -1,5 +1,6 @@
 import express from 'express';
 import helmet from 'helmet';
+import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -16,12 +17,14 @@ const translateBody = z.object({
   previous: z.string().max(500).optional(),
 });
 
-export function createApp({ db, translator, jwtSecret, tokenTtl = '30d' }) {
+export function createApp({ db, translator, jwtSecret, tokenTtl = '30d', corsOrigin }) {
   if (!jwtSecret) throw new Error('jwtSecret is required');
 
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
+  // Only needed for the browser preview; native apps are not subject to CORS.
+  if (corsOrigin) app.use(cors({ origin: corsOrigin.split(',') }));
   app.use(express.json({ limit: '8mb' }));
 
   const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: true, legacyHeaders: false });

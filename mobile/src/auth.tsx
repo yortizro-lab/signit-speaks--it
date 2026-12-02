@@ -1,8 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import * as SecureStore from 'expo-secure-store';
 import { api, ApiError, User } from './api';
-
-const TOKEN_KEY = 'signit.token';
+import { tokenStorage } from './tokenStorage';
 
 type AuthState = {
   ready: boolean;
@@ -22,13 +20,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
 
   const clear = useCallback(async () => {
-    await SecureStore.deleteItemAsync(TOKEN_KEY).catch(() => {});
+    await tokenStorage.clear().catch(() => {});
     setToken(null);
     setUser(null);
   }, []);
 
   const adopt = useCallback(async (t: string, u: User) => {
-    await SecureStore.setItemAsync(TOKEN_KEY, t);
+    await tokenStorage.set(t);
     setToken(t);
     setUser(u);
   }, []);
@@ -36,7 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       try {
-        const saved = await SecureStore.getItemAsync(TOKEN_KEY);
+        const saved = await tokenStorage.get();
         if (saved) {
           const { user: u } = await api.me(saved);
           setToken(saved);

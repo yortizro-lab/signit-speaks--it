@@ -23,7 +23,7 @@ Server (Node 22.13+):
 cd server
 cp .env.example .env      # fill in JWT_SECRET and OPENAI_API_KEY
 npm install
-set -a && . ./.env && set +a && npm start
+npm start                 # loads .env automatically
 npm test
 ```
 

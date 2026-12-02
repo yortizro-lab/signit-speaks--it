@@ -12,7 +12,7 @@ if (!process.env.OPENAI_API_KEY) {
 }
 
 const db = openDb(process.env.DB_PATH || './signit.db');
-const app = createApp({ db, translator: createOpenAITranslator(), jwtSecret });
+const app = createApp({ db, translator: createOpenAITranslator(), jwtSecret, corsOrigin: process.env.CORS_ORIGIN });
 
 const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => console.log(`SignIt server listening on :${port}`));
