@@ -8,7 +8,7 @@ import { captureFrames } from '../captureFrames';
 import { colors } from '../theme';
 
 const MIN_CONFIDENCE = 0.5;
-const ERROR_BACKOFF_MS = 3000;
+const MAX_PENDING = 2;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function TranslateScreen() {
@@ -16,31 +16,29 @@ export function TranslateScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const [facing, setFacing] = useState<'front' | 'back'>('back');
-  const [live, setLive] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const [pending, setPending] = useState(0);
   const [speak, setSpeak] = useState(true);
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const speakRef = useRef(speak);
   const linesRef = useRef<string[]>([]);
+  const chainRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingRef = useRef(0);
+  const unmountAbort = useRef(new AbortController());
 
   speakRef.current = speak;
 
-  useEffect(() => {
-    if (!live || !token) return;
-    let cancelled = false;
-    const abort = new AbortController();
-
-    (async () => {
-      while (!cancelled) {
+  // Sends run strictly in order so the transcript stays correct, but capturing never waits for them.
+  const enqueue = useCallback(
+    (frames: string[]) => {
+      if (!token || pendingRef.current >= MAX_PENDING) return;
+      pendingRef.current += 1;
+      setPending(pendingRef.current);
+      chainRef.current = chainRef.current.then(async () => {
         try {
-          const camera = cameraRef.current;
-          if (!camera) { await sleep(300); continue; }
-          const frames = await captureFrames(camera, () => cancelled);
-          if (cancelled || frames.length === 0) continue;
-
           const previous = linesRef.current.join(' ').slice(-200);
-          const result = await api.translate(token, frames, previous, abort.signal);
-          if (cancelled) break;
+          const result = await api.translate(token, frames, previous, unmountAbort.current.signal);
           setError(null);
           if (result.text && result.confidence >= MIN_CONFIDENCE) {
             linesRef.current = [...linesRef.current, result.text];
@@ -48,21 +46,47 @@ export function TranslateScreen() {
             if (speakRef.current) Speech.speak(result.text, { language: 'en-US' });
           }
         } catch (e) {
+          if (unmountAbort.current.signal.aborted) return;
+          if (e instanceof ApiError && e.status === 401) signOut();
+          else setError((e as Error).message);
+        } finally {
+          pendingRef.current -= 1;
+          setPending(pendingRef.current);
+        }
+      });
+    },
+    [token, signOut],
+  );
+
+  // Capture continuously for as long as the button is held; requests already sent still finish after release.
+  useEffect(() => {
+    if (!holding) return;
+    let cancelled = false;
+    (async () => {
+      while (!cancelled) {
+        try {
+          const camera = cameraRef.current;
+          if (!camera) { await sleep(200); continue; }
+          const frames = await captureFrames(camera, () => cancelled);
+          if (frames.length > 0) enqueue(frames);
+        } catch (e) {
           if (cancelled) break;
-          if (e instanceof ApiError && e.status === 401) { signOut(); break; }
           setError((e as Error).message);
-          await sleep(ERROR_BACKOFF_MS);
+          await sleep(1000);
         }
       }
     })();
+    return () => { cancelled = true; };
+  }, [holding, enqueue]);
 
+  useEffect(() => {
+    const abort = new AbortController();
+    unmountAbort.current = abort;
     return () => {
-      cancelled = true;
       abort.abort();
+      Speech.stop();
     };
-  }, [live, token, signOut]);
-
-  useEffect(() => () => { Speech.stop(); }, []);
+  }, []);
 
   const toggleSpeak = useCallback((on: boolean) => {
     setSpeak(on);
@@ -90,7 +114,7 @@ export function TranslateScreen() {
   return (
     <View style={styles.container}>
       <CameraView ref={cameraRef} style={styles.camera} facing={facing} animateShutter={false}>
-        {live && <View style={styles.liveBadge}><Text style={styles.liveText}>● LIVE</Text></View>}
+        {holding && <View style={styles.liveBadge}><Text style={styles.liveText}>● LIVE</Text></View>}
         <Pressable style={styles.flip} onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}>
           <Text style={styles.flipText}>Flip</Text>
         </Pressable>
@@ -99,7 +123,7 @@ export function TranslateScreen() {
       <View style={styles.panel}>
         <View style={styles.transcript}>
           {lines.length === 0 ? (
-            <Text style={styles.muted}>{live ? 'Watching for signs…' : 'Press Start and point the camera at someone signing.'}</Text>
+            <Text style={styles.muted}>{holding ? 'Watching for signs…' : 'Press and hold the button while the person signs.'}</Text>
           ) : (
             <Text style={styles.transcriptText} numberOfLines={4} ellipsizeMode="head">{lines.join(' ')}</Text>
           )}
@@ -114,8 +138,16 @@ export function TranslateScreen() {
           <Pressable onPress={clear}><Text style={styles.link}>Clear</Text></Pressable>
         </View>
 
-        <Pressable style={[styles.primary, live && styles.stop]} onPress={() => setLive((v) => !v)}>
-          <Text style={styles.primaryText}>{live ? 'Stop' : 'Start translating'}</Text>
+        <Pressable
+          style={[styles.primary, holding && styles.stop]}
+          onPressIn={() => setHolding(true)}
+          onPressOut={() => setHolding(false)}
+          accessibilityRole="button"
+          accessibilityHint="Press and hold while the person is signing"
+        >
+          <Text style={styles.primaryText}>
+            {holding ? 'Translating… release when done' : pending > 0 ? 'Finishing…' : 'Hold to translate'}
+          </Text>
         </Pressable>
       </View>
     </View>
