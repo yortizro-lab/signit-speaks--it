@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Speech from 'expo-speech';
 import { api, ApiError } from '../api';
@@ -11,6 +11,13 @@ const MIN_CONFIDENCE = 0.5;
 const MAX_PENDING = 2;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+type OutputMode = 'text' | 'speak' | 'both';
+const MODES: { value: OutputMode; label: string }[] = [
+  { value: 'text', label: 'Text' },
+  { value: 'speak', label: 'Speak' },
+  { value: 'both', label: 'Both' },
+];
+
 export function TranslateScreen() {
   const { token, signOut } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
@@ -18,7 +25,9 @@ export function TranslateScreen() {
   const [facing, setFacing] = useState<'front' | 'back'>('back');
   const [holding, setHolding] = useState(false);
   const [pending, setPending] = useState(0);
-  const [speak, setSpeak] = useState(true);
+  const [mode, setMode] = useState<OutputMode>('both');
+  const speak = mode !== 'text';
+  const showText = mode !== 'speak';
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const speakRef = useRef(speak);
@@ -88,9 +97,9 @@ export function TranslateScreen() {
     };
   }, []);
 
-  const toggleSpeak = useCallback((on: boolean) => {
-    setSpeak(on);
-    if (!on) Speech.stop();
+  const changeMode = useCallback((next: OutputMode) => {
+    setMode(next);
+    if (next === 'text') Speech.stop();
   }, []);
 
   const clear = () => {
@@ -122,7 +131,9 @@ export function TranslateScreen() {
 
       <View style={styles.panel}>
         <View style={styles.transcript}>
-          {lines.length === 0 ? (
+          {!showText ? (
+            <Text style={styles.muted}>{holding ? 'Listening to signs… translation will be spoken.' : 'Speak mode: translations are read aloud.'}</Text>
+          ) : lines.length === 0 ? (
             <Text style={styles.muted}>{holding ? 'Watching for signs…' : 'Press and hold the button while the person signs.'}</Text>
           ) : (
             <Text style={styles.transcriptText} numberOfLines={4} ellipsizeMode="head">{lines.join(' ')}</Text>
@@ -132,8 +143,17 @@ export function TranslateScreen() {
 
         <View style={styles.row}>
           <View style={styles.speakRow}>
-            <Text style={styles.muted}>Voice</Text>
-            <Switch value={speak} onValueChange={toggleSpeak} />
+            {MODES.map((m) => (
+              <Pressable
+                key={m.value}
+                style={[styles.chip, mode === m.value && styles.chipActive]}
+                onPress={() => changeMode(m.value)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: mode === m.value }}
+              >
+                <Text style={[styles.chipText, mode === m.value && styles.chipTextActive]}>{m.label}</Text>
+              </Pressable>
+            ))}
           </View>
           <Pressable onPress={clear}><Text style={styles.link}>Clear</Text></Pressable>
         </View>
@@ -165,6 +185,10 @@ const styles = StyleSheet.create({
   muted: { color: colors.muted, fontSize: 15 },
   error: { color: colors.danger },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: colors.muted },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  chipText: { color: colors.muted },
+  chipTextActive: { color: '#fff', fontWeight: '600' },
   speakRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   link: { color: colors.primary, fontSize: 15 },
   primary: { backgroundColor: colors.primary, borderRadius: 14, padding: 16, alignItems: 'center' },
